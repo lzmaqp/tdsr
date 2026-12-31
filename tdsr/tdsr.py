@@ -131,6 +131,7 @@ class ConfigHandler(KeyHandler):
 			b'e': self.set_echo,
 			b'c': self.set_cursor_tracking,
 			b'l': self.set_line_pause,
+			b'w': self.set_words_across_lines,
 			b's': self.set_repeated_symbols,
 			b'f': self.set_speak_when_unfocused,
 		}
@@ -202,6 +203,12 @@ class ConfigHandler(KeyHandler):
 		state.config['speech']['cursor_tracking'] = str(current)
 		state.save_config()
 		say("cursor tracking on" if current else "cursor tracking off")
+
+	def set_words_across_lines(self):
+		enabled = not state.config.getboolean('speech', 'words_across_lines', fallback=False)
+		state.config['speech']['words_across_lines'] = str(enabled)
+		state.save_config()
+		say("words across lines on" if enabled else "words across lines off")
 
 	def set_line_pause(self):
 		current = state.config.getboolean('speech', 'line_pause')
@@ -342,6 +349,11 @@ class Synth:
 state = State()
 speech_buffer = StringIO()
 lastkey = ""
+def speechdispatcher_command():
+	# Match the script's env python3 shebang without requiring an executable
+	# script or /usr/bin/env (e.g. on Termux).
+	return ['python3', files(tdsr.backend).joinpath('speechdispatcher.py')]
+
 def main(term_params):
 	global CURSOR_TIMEOUT, signal_pipe
 	parser = argparse.ArgumentParser()
@@ -353,8 +365,7 @@ def main(term_params):
 		if platform.system() == 'Darwin':
 			speech_server = [sys.executable, files(tdsr.backend).joinpath('mac.py')]
 		else:
-			# Works on Linux, hopefully other places too:
-			speech_server = files(tdsr.backend).joinpath('speechdispatcher.py')
+			speech_server = speechdispatcher_command()
 	else:
 		speech_server = shlex.split(args.speech_server)
 	if args.debug:
@@ -503,7 +514,13 @@ def process_input(bytes, fd):
 def handle_backspace():
 	x = screen.cursor.x
 	if x > 0:
-		say_character(screen.buffer[screen.cursor.y][screen.cursor.x - 1].data)
+		ch = screen.buffer[screen.cursor.y][x - 1].data
+		if ch == ' ':
+			# Distinguish backspacing over a space from typing one.
+			name = state.config['symbols'].get('32', 'space')
+			say(f"backspace {name}")
+		else:
+			say_character(ch)
 	return KeyHandler.PASSTHROUGH
 
 def handle_delete():
@@ -540,8 +557,18 @@ def handle_plugin(plugin_name):
 
 	return handle
 
-def sayline(y):
+def sayline(y, skip_prompt=False):
 	line = "".join(screen.buffer[y][x].data for x in range(screen.columns)).strip()
+	if skip_prompt:
+		pattern = state.config.get('speech', 'history_prompt', raw=True, fallback='')
+		if pattern:
+			try:
+				match = re.match(pattern, line)
+			except re.error:
+				logger.warning("Invalid history_prompt pattern")
+			else:
+				if match:
+					line = line[match.end():].lstrip()
 	if line == u'':
 		line = u'blank'
 
@@ -596,9 +623,12 @@ def saychar(y, x, phonetically=False):
 
 def say_char_code(y, x):
 	char = screen.buffer[y][x].data or ' '
-	code = ord(char)
-	hex_code = ' '.join('0x%x' % code)
-	synth.send('s%d, %s\n' % (code, hex_code))
+	codes = []
+	for ch in char:
+		code = ord(ch)
+		hex_code = ' '.join('0x%x' % code)
+		codes.append('%d, %s' % (code, hex_code))
+	synth.send('s' + ', '.join(codes) + '\n')
 
 def nextchar():
 	state.revx += wcwidth(screen.buffer[state.revy][state.revx].data)
@@ -799,6 +829,10 @@ def silence():
 def say_character(ch):
 	if ch == '':
 		ch = ' '
+	# A terminal cell may contain a base character plus combining marks.
+	if len(ch) > 1:
+		say(ch)
+		return
 	key = str(ord(ch))
 	if key in state.config['symbols']:
 		synth.send('s%s\n' % state.config['symbols'][key])
@@ -806,11 +840,11 @@ def say_character(ch):
 		synth.send('l%s\n' % ch)
 
 def arrow_up():
-	schedule(CURSOR_TIMEOUT, (lambda: sayline(screen.cursor.y)), True)
+	schedule(CURSOR_TIMEOUT, (lambda: sayline(screen.cursor.y, skip_prompt=True)), True)
 	return KeyHandler.PASSTHROUGH
 
 def arrow_down():
-	schedule(CURSOR_TIMEOUT, (lambda: sayline(screen.cursor.y)), True)
+	schedule(CURSOR_TIMEOUT, (lambda: sayline(screen.cursor.y, skip_prompt=True)), True)
 	return KeyHandler.PASSTHROUGH
 
 def arrow_left():
@@ -873,7 +907,30 @@ def move_nextchar():
 	else:
 		state.revx += 1
 
+def review_word_across_lines(direction):
+	# A row boundary separates words even when neither edge has a space.
+	x = state.revx
+	row = screen.buffer[state.revy]
+	if direction < 0:
+		while x > 0 and row[x].data != ' ' and row[x - 1].data != ' ':
+			x -= 1
+	x += direction
+	stop = screen.lines if direction > 0 else -1
+	for y in range(state.revy, stop, direction):
+		row = screen.buffer[y]
+		while 0 <= x < screen.columns:
+			if row[x].data != ' ' and (x == 0 or row[x - 1].data == ' '):
+				state.revx, state.revy = x, y
+				sayword()
+				return
+			x += direction
+		x = 0 if direction > 0 else screen.columns - 1
+	say("right" if direction > 0 else "left")
+	sayword()
+
 def prevword():
+	if state.config.getboolean('speech', 'words_across_lines', fallback=False):
+		return review_word_across_lines(-1)
 	if state.revx == 0:
 		say("left")
 		sayword()
@@ -911,6 +968,8 @@ def sayword(spell=False):
 	state.revx, state.revy = revx, revy
 
 def nextword():
+	if state.config.getboolean('speech', 'words_across_lines', fallback=False):
+		return review_word_across_lines(1)
 	revx, _revy = state.revx, state.revy
 	m = screen.columns - 1
 	#Move over any existing word we might be in the middle of

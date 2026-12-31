@@ -36,6 +36,14 @@ These instructions assume you are using speech-dispatcher. The Python bindings a
 1. Install `pyte` (`python3-pyte` on Debian).
 1. Run `bin/tdsr`.
 
+To request a language for this Speech Dispatcher session, start TDSR with
+`TDSR_SPEECHD_LANGUAGE=sv bin/tdsr` for Swedish, for example. The synthesizer
+must have a matching voice installed. Leave the variable unset to use the
+Speech Dispatcher default. This does not change other applications.
+
+The built-in backend runs with `python3` from your PATH. Check that
+`python3 -c "import speechd.client"` succeeds in the same shell.
+
 ## Terminal setup
 Open Terminal preferences, under Profiles check Use Option as Meta key.
 ## Keys
@@ -65,6 +73,7 @@ Once in the config menu, you can use:
 * c - toggle cursor tracking. When on, the review cursor follows the terminal cursor.
 * d - set cursor delay (in MS). The default is 20.
 * l - Toggle pausing at newlines.
+* w - toggle word review across lines (off by default). When on, Alt+J and Alt+L move to the previous or next word across visible lines, skipping blank lines. They stop at the edges of the screen.
 * s - Toggle repeated symbols
 * f - toggle speech when the terminal window is not focused. When off, new output is not read while you are in another window, tab, or app. Your terminal must support focus reporting (Terminal.app, iTerm2, and most modern terminals do).
 * Enter - exit, saving the configuration.
@@ -74,6 +83,20 @@ Once in the config menu, you can use:
 * -s, --speech-server - speech server command to run instead of the built-in one.
 * --debug - write a debug log to `tdsr.log` in the current directory.
 * program - program to run instead of your shell. It must be a full path, e.g. `tdsr /usr/bin/vim file.txt`.
+
+## Skipping the shell prompt when reviewing history
+To omit a repeated prompt from Up and Down arrow feedback, add a regular
+expression under `[speech]` in `~/.tdsr.cfg` and restart TDSR. For example,
+for a prompt like `user:~$ `:
+
+```ini
+history_prompt = user:~\$\s*
+```
+
+This matches only at the start of the stripped line, including outside the
+shell. Keep the pattern specific to your prompt. Alt+I still reads the full
+line. Leave this setting out to keep the default. The plugin setting
+`prompt` is independent.
 
 ## Symbols
 Symbols can be added in the configuration file (`~/.tdsr.cfg`),
