@@ -42,7 +42,6 @@ Open Terminal preferences, under Profiles check Use Option as Meta key.
 (alt refers to the meta key.)
 * alt u, i, o - read previous, current, next line. Reading the previous line past the top of the screen continues up into scrollback history.
 * alt t - jump to the start of the session's scrollback history.
-* alt b - jump back to the bottom of the live screen (newest content).
 * alt shift u, alt shift o - top, bottom of the visible screen.
 * alt j, k, l - read previous, current, next word
 * alt m, comma, dot - read previous, current, next character
@@ -68,7 +67,7 @@ Once in the config menu, you can use:
 TDSR remembers lines that scroll off the top of the screen so you can review them later.
 Move the review cursor up past the top line with `alt u` to read into the history, or press
 `alt t` to jump straight to the start of the session's output. Line, word, character review
-and copy all work on history lines exactly as they do on the visible screen, and `alt b`
+and copy all work on history lines exactly as they do on the visible screen, and `alt shift o`
 returns you to the bottom of the live screen.
 
 Full-screen programs that use the alternate screen (such as `vim`, `less` and `htop`) are not

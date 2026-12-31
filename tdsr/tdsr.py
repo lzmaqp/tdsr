@@ -250,6 +250,7 @@ class ConfigHandler(KeyHandler):
 		# maxlen is read-only; rebuild to resize, preserving existing lines
 		# (oldest are dropped if the new size is smaller).
 		state.scrollback = collections.deque(state.scrollback, maxlen=val)
+		state.revy = max(state.revy, min_revy())
 		state.config['speech']['scrollback_lines'] = str(val)
 		state.save_config()
 		say("Confirmed")
@@ -639,14 +640,6 @@ def topOfHistory():
 	say("top of history" if state.scrollback else "top of screen")
 	sayline(state.revy)
 
-def bottomOfHistory():
-	# Symmetric counterpart of topOfHistory: jump back to the live screen
-	# bottom (newest content) and reset the column, mirroring topOfHistory.
-	state.revy = screen.lines - 1
-	state.revx = 0
-	say("bottom of screen")
-	sayline(state.revy)
-
 def startOfLine():
 	state.revx = 0
 	saychar(state.revy, state.revx)
@@ -668,7 +661,27 @@ class MyScreen(pyte.Screen):
 		# RIS clears the terminal's scrollback on a real terminal, so mirror that.
 		super().reset()
 		self.in_alt_screen = False
+		self.clear_history()
+
+	def clear_history(self):
 		state.scrollback.clear()
+		if state.revy < 0:
+			state.revy = 0
+		if state.copy_y is not None and state.copy_y < 0:
+			state.copy_x = state.copy_y = None
+
+	def resize(self, lines=None, columns=None):
+		# pyte deletes rows from the top before shrinking the visible screen.
+		if lines and 0 < lines < self.lines and not self.in_alt_screen and not self.margins:
+			count = self.lines - lines
+			for y in range(count):
+				state.scrollback.append(copy.copy(self.buffer[y]))
+			state.revy = max(min_revy(), state.revy - count)
+			if state.copy_x is not None:
+				state.copy_y -= count
+				if state.copy_y < min_revy():
+					state.copy_x = state.copy_y = None
+		super().resize(lines, columns)
 
 	def index(self):
 		# pyte drops the top line of the scrolling region here when the cursor is
@@ -771,7 +784,7 @@ class MyScreen(pyte.Screen):
 		if how == 3:
 			# xterm ED3 ("erase saved lines"), emitted by `clear`. Drop our
 			# scrollback too, matching how a real terminal clears its history.
-			state.scrollback.clear()
+			self.clear_history()
 			return
 		super().erase_in_display(how, private=private)
 
@@ -1055,7 +1068,6 @@ keymap = {
 	b'\x1bU': topOfScreen,
 	b'\x1bO': bottomOfScreen,
 	b'\x1bt': topOfHistory,
-	b'\x1bb': bottomOfHistory,
 	b'\x1bM': startOfLine,
 	b'\x1b>': endOfLine,
 	# For the Hungarian keyboard layout
